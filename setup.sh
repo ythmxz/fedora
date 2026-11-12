@@ -36,9 +36,9 @@ sudo mkdir -p /etc/dnf
 sudo tee /etc/dnf/dnf.conf > /dev/null << 'EOF'
 [main]
 defaultyes=True
+fastestmirror=True
 max_parallel_downloads=10
 skip_unavailable=True
-fastestmirror=True
 EOF
 
 echo "==> Atualizando repositórios e sistema..."
@@ -55,23 +55,26 @@ sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
 sudo dnf install -y rpmfusion-\*-appstream-data
 
 echo "==> Configurando codecs e aceleração de vídeo..."
-sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing || sudo dnf install -y ffmpeg --allowerasing
-sudo dnf install -y @multimedia --setopt="install_weak_deps=False" --exclude=PackageKit-gstreamer-plugin --allowerasing
-sudo dnf install -y mesa-va-drivers-freeworld --allowerasing
+sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
+sudo dnf install -y @multimedia --setopt="install_weak_deps=False" --exclude=PackageKit-gstreamer-plugin
+
+sudo dnf install -y mesa-va-drivers-freeworld
+sudo dnf swap -y mesa-vulkan-drivers{,-freeworld}
+
+sudo dnf install -y mesa-va-drivers-freeworld.i686
+sudo dnf swap -y mesa-vulkan-drivers{,-freeworld}.i686
 
 # 5. Habilitação de Repositórios de Terceiros e COPRs
 # ------------------------------------------------------------------------------
-echo "==> Configurando repositórios de terceiros (Docker, COPR, ArtCraft)..."
+echo "==> Configurando repositórios de terceiros (Docker, COPR)..."
 
 # Repositório Oficial do Docker
 sudo dnf config-manager addrepo --overwrite --from-repofile https://download.docker.com/linux/fedora/docker-ce.repo
 
-# ArtCraft
-sudo dnf config-manager addrepo --overwrite --from-repofile=https://getartcraft.com/rpm/artcraft.repo
-
 # COPRs
 sudo dnf copr enable -y lihaohong/yazi
-sudo dnf copr enable -y imput/helium
+sudo dnf copr enable -y atim/lazygit
+sudo dnf copr enable -y atim/lazydocker
 
 # 6. Listas de Pacotes do Sistema (DNF)
 # ------------------------------------------------------------------------------
@@ -84,6 +87,8 @@ PACKAGES_BASE=(
     bind-utils
     tailscale
     syncthing
+    wol
+    mosh
 
     # Hardware e Armazenamento
     pciutils
@@ -91,6 +96,7 @@ PACKAGES_BASE=(
     dosfstools
     lsof
     timeshift
+    i2c-tools
 
     # Utilitários de Arquivos e Sistema
     unzip
@@ -101,6 +107,7 @@ PACKAGES_BASE=(
     jq
     duf
     gh
+    pk-cups-helper
 )
 
 PACKAGES_DEV=(
@@ -142,6 +149,11 @@ PACKAGES_DEV=(
     containerd.io
     docker-buildx-plugin
     docker-compose-plugin
+
+    # Contêineres rootless (davincibox: DaVinci Resolve via Distrobox + Podman)
+    podman
+    distrobox
+    lshw
 )
 
 PACKAGES_CLI=(
@@ -162,6 +174,12 @@ PACKAGES_CLI=(
     cbonsai
     cava
     yazi
+    onefetch
+    asciinema
+    lazydocker
+    lazygit
+    just
+    khal
 )
 
 PACKAGES_DESKTOP=(
@@ -170,8 +188,15 @@ PACKAGES_DESKTOP=(
     obs-studio
     loupe
     snapshot
-    gnome-calculator
     gnome-font-viewer
+    easyeffects
+    audacity
+    kf6-kimageformats
+
+    # Escritório (LibreOffice: apenas Writer, Calc e Impress)
+    libreoffice-writer
+    libreoffice-calc
+    libreoffice-impress
 
     # Jogos e Emulação
     steam
@@ -184,13 +209,10 @@ PACKAGES_DESKTOP=(
     adw-gtk3-theme
     qt6ct
     flatpak
+    gnome-boxes
 
     # Fontes
     jetbrains-mono-fonts-all
-
-    # Softwares de repositórios adicionados
-    artcraft-launcher
-    helium-bin
 )
 
 echo "==> Instalando pacotes DNF agrupados..."
@@ -224,6 +246,19 @@ else
     echo "Aviso: Não foi possível obter o RPM do GodotHub automaticamente."
 fi
 
+# Balena Etcher (RPM Oficial gerado pela balena-io no GitHub)
+echo "Baixando e instalando Balena Etcher..."
+BALENA_ETCHER_RPM_URL=$(curl -s https://api.github.com/repos/balena-io/etcher/releases/latest \
+    | grep 'browser_download_url.*balena-etcher-.*\.x86_64\.rpm"' \
+    | head -n 1 \
+    | cut -d '"' -f 4 || true)
+
+if [ -n "$BALENA_ETCHER_RPM_URL" ]; then
+    sudo dnf install -y "$BALENA_ETCHER_RPM_URL"
+else
+    echo "Aviso: Não foi possível obter o RPM do Balena Etcher automaticamente."
+fi
+
 # 8. Pós-Instalação: Serviços, Shell e Cache do Sistema
 # ------------------------------------------------------------------------------
 echo "==> Executando configurações pós-instalação de serviços e sistema..."
@@ -242,11 +277,66 @@ sudo systemctl enable --now postgresql
 # Tailscale: habilita o daemon
 sudo systemctl enable tailscaled.service
 
-# Zsh: define como shell padrão caso ainda não seja
-ZSH_PATH=$(which zsh || true)
-if [ -n "$ZSH_PATH" ] && [ "$SHELL" != "$ZSH_PATH" ]; then
-    echo "Definindo Zsh como shell padrão para o usuário $USER..."
-    sudo chsh -s "$ZSH_PATH" "$USER"
+# i2c: carrega o módulo i2c-dev no boot e configura grupo/regras udev sem root
+echo "Configurando i2c (módulo de kernel e grupo)..."
+sudo groupadd -f i2c
+sudo usermod -aG i2c "$USER"
+echo "i2c-dev" | sudo tee /etc/modules-load.d/i2c-dev.conf > /dev/null
+sudo modprobe i2c-dev 2>/dev/null || true
+sudo tee /etc/udev/rules.d/99-i2c.rules > /dev/null << 'EOF'
+KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+EOF
+
+# SSH: cliente (~/.ssh/config), servidor (sshd + hardening) e firewall
+echo "==> Configurando SSH..."
+
+# Diretório do usuário com permissões corretas e config do cliente (não sobrescreve se já existir)
+mkdir -p "$HOME/.ssh/sockets"
+chmod 700 "$HOME/.ssh"
+if [ ! -f "$HOME/.ssh/config" ]; then
+    cat > "$HOME/.ssh/config" << 'EOF'
+Host *
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+    AddKeysToAgent yes
+    StrictHostKeyChecking accept-new
+    ControlMaster auto
+    ControlPath ~/.ssh/sockets/%r@%h-%p
+    ControlPersist 10m
+EOF
+fi
+chmod 600 "$HOME/.ssh/config"
+
+# Servidor: drop-in com prefixo 10- para vencer os padrões do Fedora (50-redhat.conf).
+# Login por senha só é desativado se já existir ao menos uma chave em authorized_keys,
+# evitando ficar trancado para fora. Reexecutar o script após adicionar chaves aplica o bloqueio.
+SSHD_DROPIN="/etc/ssh/sshd_config.d/10-setup-hardening.conf"
+{
+    echo "# Gerado pelo setup.sh"
+    echo "PermitRootLogin no"
+    echo "MaxAuthTries 3"
+    echo "LoginGraceTime 30"
+    echo "X11Forwarding no"
+    echo "ClientAliveInterval 60"
+    echo "ClientAliveCountMax 3"
+    if [ -s "$HOME/.ssh/authorized_keys" ]; then
+        echo "PasswordAuthentication no"
+        echo "KbdInteractiveAuthentication no"
+    fi
+} | sudo tee "$SSHD_DROPIN" > /dev/null
+
+if sudo sshd -t; then
+    sudo systemctl enable sshd
+    sudo systemctl reload-or-restart sshd
+else
+    echo "Aviso: configuração do sshd inválida, removendo $SSHD_DROPIN"
+    sudo rm -f "$SSHD_DROPIN"
+fi
+
+# Firewall: libera SSH (TCP 22) e Mosh (UDP 60000-61000) se o firewalld estiver ativo
+if systemctl is-active --quiet firewalld; then
+    sudo firewall-cmd --permanent --add-service=ssh --add-service=mosh
+    sudo firewall-cmd --reload
 fi
 
 # Configuração do Git
@@ -259,7 +349,7 @@ echo "==> Inicializando diretórios e arquivos de configuração em ~/.config...
 # Fastfetch: gera config.jsonc oficial caso não exista
 if command -v fastfetch &>/dev/null && [ ! -f "$HOME/.config/fastfetch/config.jsonc" ]; then
     echo "Gerando configuração padrão do Fastfetch..."
-    fastfetch --gen-config
+    true | fastfetch --gen-config
 fi
 
 # Helix
@@ -314,14 +404,13 @@ curl -sS https://starship.rs/install.sh | sh -s -- --yes
 echo "==> Instalando Zed Editor..."
 curl -f https://zed.dev/install.sh | sh
 
-echo "==> Instalando Spicetify CLI..."
-if [ ! -x "$HOME/.spicetify/spicetify" ]; then
-    echo "n" | (curl -fsSL https://raw.githubusercontent.com/spicetify/cli/main/install.sh | sed 's|< /dev/tty||g' | sh)
-fi
-
-echo "==> Instalando Spicetify Marketplace..."
-if [ ! -d "$HOME/.spicetify/CustomApps/marketplace" ]; then
-    curl -fsSL https://raw.githubusercontent.com/spicetify/marketplace/main/resources/install.sh | sh || true
+echo "==> Instalando Butler (CLI do itch.io)..."
+if ! command -v butler &>/dev/null; then
+    mkdir -p "$HOME/.local/bin"
+    curl -fL -o /tmp/butler.zip "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+    unzip -q -o /tmp/butler.zip -d "$HOME/.local/bin"
+    rm -f /tmp/butler.zip
+    chmod +x "$HOME/.local/bin/butler"
 fi
 
 # 10. Flatpaks
@@ -330,18 +419,55 @@ echo "==> Configurando Flatpak e Flathub..."
 # Atualiza XDG_DATA_DIRS na sessão corrente para evitar avisos de diretório do Flatpak
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:/var/lib/flatpak/exports/share:$HOME/.local/share/flatpak/exports/share"
 
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 echo "==> Instalando aplicativos Flatpak..."
-flatpak install --user -y --noninteractive flathub com.spotify.Client
-flatpak install --user -y --noninteractive flathub com.getpostman.Postman
-flatpak install --user -y --noninteractive flathub io.github.Foldex.AdwSteamGtk
+sudo flatpak install -y --noninteractive flathub com.spotify.Client
+sudo flatpak install -y --noninteractive flathub com.getpostman.Postman
+sudo flatpak install -y --noninteractive flathub io.github.Foldex.AdwSteamGtk
 
-# 11. AppImages (AppManager primeiro com execução; demais para gerenciamento)
+# 11. Spicetify CLI, Marketplace e Integração com Spotify Flatpak
 # ------------------------------------------------------------------------------
-echo "==> Baixando AppImages para ~/Applications..."
-APPIMAGE_DIR="$HOME/Applications"
-mkdir -p "$APPIMAGE_DIR"
+echo "==> Instalando Spicetify CLI..."
+if [ ! -x "$HOME/.spicetify/spicetify" ]; then
+    echo "n" | (curl -fsSL https://raw.githubusercontent.com/spicetify/cli/main/install.sh | sed 's|< /dev/tty||g' | sh)
+fi
+
+# Garante spicetify no PATH da sessão atual para o instalador do Marketplace
+export PATH="$HOME/.spicetify:$PATH"
+
+echo "==> Instalando Spicetify Marketplace..."
+if [ ! -d "$HOME/.spicetify/CustomApps/marketplace" ]; then
+    curl -fsSL https://raw.githubusercontent.com/spicetify/marketplace/main/resources/install.sh | sh || true
+fi
+
+# Configuração pós-instalação do Spicetify para o Spotify Flatpak
+echo "==> Configurando Spicetify para o Spotify Flatpak..."
+SPOTIFY_FLATPAK_DIR="/var/lib/flatpak/app/com.spotify.Client/x86_64/stable/active/files/extra/share/spotify"
+SPOTIFY_PREFS_DIR="$HOME/.var/app/com.spotify.Client/config/spotify"
+
+if [ -d "$SPOTIFY_FLATPAK_DIR" ]; then
+    sudo chmod a+wr "$SPOTIFY_FLATPAK_DIR"
+    sudo chmod a+wr -R "$SPOTIFY_FLATPAK_DIR/Apps"
+fi
+
+mkdir -p "$SPOTIFY_PREFS_DIR"
+touch "$SPOTIFY_PREFS_DIR/prefs"
+
+sudo flatpak override --filesystem="$HOME/.spicetify" com.spotify.Client
+sudo flatpak override --filesystem="$HOME/.config/spicetify" com.spotify.Client
+
+if command -v spicetify >/dev/null 2>&1; then
+    spicetify config spotify_path "$SPOTIFY_FLATPAK_DIR"
+    spicetify config prefs_path "$SPOTIFY_PREFS_DIR/prefs"
+    spicetify backup apply || true
+fi
+
+# 12. AppImages (Download em ~/Downloads para Integração via AppManager)
+# ------------------------------------------------------------------------------
+DOWNLOADS_DIR="$(xdg-user-dir DOWNLOAD 2>/dev/null || echo "$HOME/Downloads")"
+mkdir -p "$DOWNLOADS_DIR"
+echo "==> Baixando AppImages para $DOWNLOADS_DIR..."
 
 # 1º: AppManager (único que recebe permissão de execução diretamente pelo script)
 echo "Baixando AppManager..."
@@ -351,14 +477,14 @@ APPMANAGER_URL=$(curl -s https://api.github.com/repos/kem-a/AppManager/releases/
     | head -n 1 \
     | cut -d '"' -f 4 || true)
 if [ -n "$APPMANAGER_URL" ]; then
-    curl -fL "$APPMANAGER_URL" -o "$APPIMAGE_DIR/AppManager.AppImage"
-    chmod +x "$APPIMAGE_DIR/AppManager.AppImage"
+    curl -fL "$APPMANAGER_URL" -o "$DOWNLOADS_DIR/AppManager.AppImage"
+    chmod +x "$DOWNLOADS_DIR/AppManager.AppImage"
 fi
 
 # 2º: Zen Browser (sem chmod +x, instalado/gerenciado via AppManager)
 echo "Baixando Zen Browser..."
 curl -fL "https://github.com/zen-browser/desktop/releases/latest/download/zen-x86_64.AppImage" \
-    -o "$APPIMAGE_DIR/zen.AppImage"
+    -o "$DOWNLOADS_DIR/zen.AppImage"
 
 # 3º: Obsidian (sem chmod +x, instalado/gerenciado via AppManager)
 echo "Baixando Obsidian..."
@@ -368,15 +494,77 @@ OBSIDIAN_URL=$(curl -s https://api.github.com/repos/obsidianmd/obsidian-releases
     | head -n 1 \
     | cut -d '"' -f 4 || true)
 if [ -n "$OBSIDIAN_URL" ]; then
-    curl -fL "$OBSIDIAN_URL" -o "$APPIMAGE_DIR/Obsidian.AppImage"
+    curl -fL "$OBSIDIAN_URL" -o "$DOWNLOADS_DIR/Obsidian.AppImage"
 fi
 
-# 12. Customizações Finais do Ambiente (Dux)
+# 4º: YARG via YARC Launcher (sem chmod +x, instalado/gerenciado via AppManager)
+# A aspa final no grep exclui os arquivos .sig e .tar.gz do mesmo release
+echo "Baixando YARC Launcher (YARG)..."
+YARG_URL=$(curl -s https://api.github.com/repos/YARC-Official/YARC-Launcher/releases/latest \
+    | grep 'browser_download_url.*amd64\.AppImage"' \
+    | head -n 1 \
+    | cut -d '"' -f 4 || true)
+if [ -n "$YARG_URL" ]; then
+    curl -fL "$YARG_URL" -o "$DOWNLOADS_DIR/YARC-Launcher.AppImage"
+else
+    echo "Aviso: Não foi possível obter o AppImage do YARC Launcher automaticamente."
+fi
+
+# 5º: Clone Hero Chart Manager (sem chmod +x, instalado/gerenciado via AppManager)
+echo "Baixando Clone Hero Chart Manager..."
+CHM_URL=$(curl -s https://api.github.com/repos/xlzipx/clone-hero-chart-manager/releases/latest \
+    | grep 'browser_download_url.*linux-x86_64\.AppImage"' \
+    | head -n 1 \
+    | cut -d '"' -f 4 || true)
+if [ -n "$CHM_URL" ]; then
+    curl -fL "$CHM_URL" -o "$DOWNLOADS_DIR/CHM.AppImage"
+else
+    echo "Aviso: Não foi possível obter o AppImage do Clone Hero Chart Manager automaticamente."
+fi
+
+# 13. davincibox (DaVinci Resolve em contêiner Distrobox + Podman)
+# ------------------------------------------------------------------------------
+# O instalador do DaVinci Resolve exige cadastro na Blackmagic e não pode ser baixado
+# automaticamente: o script apenas prepara o contêiner. Veja as instruções ao final.
+echo "==> Configurando davincibox..."
+export DBX_CONTAINER_MANAGER=podman
+
+# Acesso à GPU dentro do contêiner (vale a partir do próximo login)
+sudo usermod -aG render,video "$USER"
+
+if podman container exists davincibox 2>/dev/null; then
+    echo "Contêiner davincibox já existe, pulando criação."
+elif lspci | grep -iE "vga|3d|display" | grep -i nvidia > /dev/null; then
+    echo "GPU NVIDIA detectada: criando davincibox com acesso à GPU via CDI..."
+    distrobox create --yes --name davincibox \
+        --image ghcr.io/zelikos/davincibox:latest \
+        --additional-flags "--device nvidia.com/gpu=all"
+    echo "Aviso: com NVIDIA é necessário instalar o nvidia-container-toolkit manualmente."
+else
+    echo "GPU Intel/AMD (ou sem GPU dedicada): criando davincibox com OpenCL..."
+    distrobox create --yes --name davincibox \
+        --image ghcr.io/zelikos/davincibox-opencl:latest
+fi
+
+# 14. Customizações Finais do Ambiente (Dux)
 # ------------------------------------------------------------------------------
 echo "==> Instalando Dux..."
+
+# Instala o Dux com o compositor Niri como base
 curl -fsSL https://install.duxlabs.dev | sh -s -- -c niri -t ghostty --all-features -y
+
+sudo dnf autoremove -y
+sudo dnf clean all
 
 echo "=============================================================================="
 echo "Configuração concluída com sucesso!"
 echo "Recomenda-se reiniciar o sistema para aplicar todas as mudanças (grupos e shell)."
+echo ""
+echo "Próximos passos manuais:"
+echo "  - AppImages: abra o AppManager em ~/Downloads para instalar e integrar os AppImages em ~/Applications."
+echo "  - DaVinci Resolve: baixe o instalador (.run) no site da Blackmagic, rode"
+echo "    '<instalador>.run --appimage-extract' e depois:"
+echo "    distrobox enter davincibox -- setup-davinci squashfs-root/AppRun distrobox"
+echo "  - SSH: adicione suas chaves em ~/.ssh/authorized_keys e rode o script de novo"
+echo "    para desativar o login por senha."
 echo "=============================================================================="
