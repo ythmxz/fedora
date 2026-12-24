@@ -8,7 +8,6 @@ STEP_07_TITLE="Flatpaks, Spicetify e AppImages"
 FLATPAK_APPS=(
     com.spotify.Client
     com.getpostman.Postman
-    io.github.Foldex.AdwSteamGtk
 )
 
 _step_07_flatpaks() {
@@ -107,6 +106,11 @@ _step_07_download_appimage_common() {
     else
         echo "Aviso: não foi possível obter URL do Obsidian." >&2
     fi
+
+    # 4º: Epic Games Launcher oficial para Linux (sem chmod +x, integrado via AppManager)
+    curl -fsSL "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncher-x86_64.AppImage" \
+        -o "$downloads_dir/EpicGamesLauncher.AppImage.part"
+    mv "$downloads_dir/EpicGamesLauncher.AppImage.part" "$downloads_dir/EpicGamesLauncher.AppImage"
 }
 
 _step_07_install_yarc_launcher() {
@@ -192,7 +196,7 @@ _step_07_download_appimage_pc() {
 }
 
 step_07_run() {
-    run_task "Configurando Flathub e instalando Flatpaks (Spotify, Postman, AdwSteamGtk)" _step_07_flatpaks
+    run_task "Configurando Flathub e instalando Flatpaks (Spotify, Postman)" _step_07_flatpaks
     run_task "Instalando Spicetify CLI" _step_07_spicetify_cli
 
     local sp_rc
@@ -222,7 +226,7 @@ step_07_run() {
         return "$ls_rc"
     fi
 
-    run_task "Baixando AppImages comuns (AppManager, Zen Browser, Obsidian)" _step_07_download_appimage_common
+    run_task "Baixando AppImages comuns (AppManager, Zen Browser, Obsidian, Epic Games Launcher)" _step_07_download_appimage_common
     add_post_note "AppImages: abra o AppManager em ~/Downloads para integrar os AppImages em ~/Applications."
 
     if is_pc; then

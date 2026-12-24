@@ -30,6 +30,14 @@ DMS_PLUGINS=(
 )
 
 _step_08_install_dux() {
+    # Garante que pacotes legados do Fedora não conflitem com dms/dms-cli/dux-search do COPR
+    if rpm -q DankMaterialShell &>/dev/null; then
+        sudo dnf remove -y DankMaterialShell
+    fi
+    if rpm -q danksearch &>/dev/null; then
+        sudo dnf remove -y danksearch
+    fi
+
     # Instala o Dux Modular Shell (DMS) com Niri e Ghostty + todas as features
     # (o próprio instalador já configura e habilita o dms.service)
     curl -fsSL https://install.duxlabs.dev | sh -s -- -c niri -t ghostty --all-features -y

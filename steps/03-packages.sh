@@ -185,7 +185,15 @@ _step_03_install_cli() {
 }
 
 _step_03_install_desktop() {
-    sudo dnf install -y "${PACKAGES_DESKTOP[@]}"
+    # Evita que weak deps de documentação (libreoffice-help-* -> mimehandler(text/html))
+    # puxem o DankMaterialShell oficial do Fedora antes da Etapa 08 (que instala o Dux).
+    sudo dnf install -y \
+        --exclude='libreoffice-help-*' \
+        --exclude=DankMaterialShell \
+        --exclude=danksearch \
+        --exclude=quickshell \
+        --exclude=dgop \
+        "${PACKAGES_DESKTOP[@]}"
 }
 
 _step_03_install_dbeaver() {

@@ -151,6 +151,8 @@ fi
 
 require_non_root
 
+ui_clear_screen
+
 # Retomada de estado salvo
 if [[ "$RESUME" -eq 1 ]]; then
     if load_state && [[ -n "${LAST_FAILED_STEP:-}" ]]; then
@@ -217,10 +219,17 @@ fi
 init_sudo_keepalive
 ui_init
 
+banner_scope=""
+if [[ -n "$FROM_STEP" ]]; then
+    banner_scope="A partir da Etapa $FROM_STEP"
+elif [[ "${#ONLY_STEPS[@]}" -gt 0 ]]; then
+    banner_scope="Etapas: ${SELECTED_STEPS[*]}"
+fi
+
 if is_pc; then
-    ui_banner "PC"
+    ui_banner "PC" "$banner_scope"
 else
-    ui_banner "Notebook"
+    ui_banner "Notebook" "$banner_scope"
 fi
 
 # Execução sequencial das etapas selecionadas

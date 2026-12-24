@@ -27,7 +27,6 @@ DNF_EXTRA_FONTS=(
     open-sans-fonts                     # Open Sans (humanista limpa)
     lato-fonts                          # Lato (amigável e equilibrada)
     julietaula-montserrat-fonts         # Montserrat (geométrica, ótima p/ títulos)
-    mozilla-fira-sans-fonts             # Fira Sans (Mozilla)
     ibm-plex-fonts-all                  # IBM Plex (Sans + Serif + Mono)
     redhat-display-fonts                # Red Hat Display (títulos)
     redhat-text-fonts                   # Red Hat Text (corpo de texto)
@@ -94,7 +93,7 @@ _step_05_install_emoji_cbdt() {
     local target_font="$target_dir/NotoColorEmoji.ttf"
     if [[ ! -s "$target_font" ]]; then
         sudo mkdir -p "$target_dir"
-        curl -fsSL "https://github.com/googlefonts/noto-emoji/raw/main/fonts/NotoColorEmoji.ttf" \
+        curl -fsSL "https://github.com/googlefonts/noto-emoji/raw/main/2D/fonts/NotoColorEmoji.ttf" \
             -o "/tmp/NotoColorEmoji.ttf.part"
         sudo install -m 644 "/tmp/NotoColorEmoji.ttf.part" "$target_font"
         rm -f "/tmp/NotoColorEmoji.ttf.part"
@@ -186,7 +185,7 @@ _step_05_build_maple_mono_custom() {
 
     local tmp_dir
     tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/maple-font.XXXXXX")"
-    trap 'rm -rf "$tmp_dir"' EXIT RETURN
+    trap 'rm -rf "$tmp_dir" 2>/dev/null || sudo rm -rf "$tmp_dir"' EXIT RETURN
 
     if ! sudo systemctl is-active --quiet docker; then
         sudo systemctl start docker
@@ -197,15 +196,14 @@ _step_05_build_maple_mono_custom() {
     mkdir -p "$tmp_dir/maple-font/fonts"
 
     # Usa sudo docker porque a entrada no grupo docker (Etapa 04) só vale após relogin.
-    # Passa `python build.py $MAPLE_MONO_BUILD_ARGS` explicitamente pois o Dockerfile
-    # oficial da branch variable usa `CMD ["python", "build.py"]` sem ler BUILD_ARGS.
+    # O Dockerfile oficial da branch variable usa `ENTRYPOINT ["sh", "-c", "python build.py $BUILD_ARGS"]`,
+    # portanto passamos MAPLE_MONO_BUILD_ARGS pela variável BUILD_ARGS (argumentos no CMD seriam ignorados).
     sudo docker build -t maple-font-custom "$tmp_dir/maple-font"
-    # shellcheck disable=SC2086
     sudo docker run --rm \
+        -e BUILD_ARGS="$MAPLE_MONO_BUILD_ARGS" \
         -v "$tmp_dir/maple-font/config.json:/app/config.json:ro,Z" \
         -v "$tmp_dir/maple-font/fonts:/app/fonts:Z" \
-        maple-font-custom \
-        python build.py ${MAPLE_MONO_BUILD_ARGS}
+        maple-font-custom
 
     # Copia variantes NF e NF-CN (se existirem) para disponibilizar "Maple Mono NF" e "Maple Mono NF CN"
     local search_dirs=()

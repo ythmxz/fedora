@@ -28,6 +28,15 @@ require_non_root() {
     fi
 }
 
+_common_on_exit() {
+    if [[ -n "${SUDO_KEEP_ALIVE_PID:-}" ]]; then
+        kill "$SUDO_KEEP_ALIVE_PID" 2>/dev/null || true
+    fi
+    if declare -F ui_cleanup >/dev/null; then
+        ui_cleanup
+    fi
+}
+
 init_sudo_keepalive() {
     echo "==> Solicitando credenciais sudo..."
     sudo -v
@@ -38,7 +47,7 @@ init_sudo_keepalive() {
         kill -0 "$$" || exit
     done 2>/dev/null &
     SUDO_KEEP_ALIVE_PID=$!
-    trap 'kill "$SUDO_KEEP_ALIVE_PID" 2>/dev/null || true' EXIT
+    trap '_common_on_exit' EXIT
 }
 
 save_state() {

@@ -83,15 +83,17 @@ EOF
 
     # Instala o app oficial do itch.io de forma silenciosa (pode exigir sessão gráfica)
     if [[ ! -d "$HOME/.itch" && ! -d "$HOME/.config/itch/apps/itch" ]]; then
-        local installer
-        installer="$(mktemp "${TMPDIR:-/tmp}/itch-setup.XXXXXX")"
-        curl -fsSL "https://broth.itch.zone/itch-setup/linux-amd64/LATEST/archive/default" -o "$installer"
-        chmod +x "$installer"
-        if ! "$installer" --silent; then
-            rm -f "$installer"
+        local tmp_dir archive
+        tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/itch-setup.XXXXXX")"
+        archive="$tmp_dir/itch-setup.zip"
+        curl -fsSL "https://broth.itch.zone/itch-setup/linux-amd64/LATEST/archive/default" -o "$archive"
+        unzip -oq "$archive" -d "$tmp_dir"
+        chmod +x "$tmp_dir/itch-setup"
+        if ! "$tmp_dir/itch-setup" --silent; then
+            rm -rf "$tmp_dir"
             return 2
         fi
-        rm -f "$installer"
+        rm -rf "$tmp_dir"
     fi
 }
 
