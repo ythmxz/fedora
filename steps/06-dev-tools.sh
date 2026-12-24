@@ -29,6 +29,13 @@ _step_06_zed() {
     curl -f https://zed.dev/install.sh | sh
 }
 
+_step_06_agy() {
+    if command -v agy &>/dev/null || [[ -x "$HOME/.local/bin/agy" ]]; then
+        return 0
+    fi
+    curl -fsSL https://antigravity.google/cli/install.sh | bash
+}
+
 _step_06_jless() {
     export PATH="$HOME/.cargo/bin:$PATH"
     if command -v jless &>/dev/null; then
@@ -37,17 +44,27 @@ _step_06_jless() {
     cargo install jless
 }
 
-_step_06_itch_and_butler() {
-    # Instala o app oficial do itch.io de forma silenciosa (headless)
-    if [[ ! -d "$HOME/.itch" && ! -d "$HOME/.config/itch/apps/itch" ]]; then
-        local installer
-        installer="$(mktemp "${TMPDIR:-/tmp}/itch-setup.XXXXXX")"
-        curl -fsSL "https://broth.itch.zone/itch-setup/linux-amd64/LATEST/archive/default" -o "$installer"
-        chmod +x "$installer"
-        "$installer" --silent
-        rm -f "$installer"
+_step_06_lazydocker_fallback() {
+    if command -v lazydocker &>/dev/null || [[ -x "$HOME/.local/bin/lazydocker" ]]; then
+        return 0
     fi
 
+    local ld_url
+    ld_url="$(github_latest_asset_url "jesseduffield/lazydocker" 'Linux_x86_64\.tar\.gz$' || true)"
+    if [[ -z "$ld_url" ]]; then
+        return 2
+    fi
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lazydocker.XXXXXX")"
+    curl -fsSL "$ld_url" -o "$tmp_dir/lazydocker.tar.gz"
+    tar -xzf "$tmp_dir/lazydocker.tar.gz" -C "$tmp_dir" lazydocker
+    mkdir -p "$HOME/.local/bin"
+    install -m 755 "$tmp_dir/lazydocker" "$HOME/.local/bin/lazydocker"
+    rm -rf "$tmp_dir"
+}
+
+_step_06_itch_and_butler() {
     # Expõe automaticamente o `butler` embutido do app do itch no PATH de login (Bash/Zsh)
     sudo tee /etc/profile.d/itch-butler.sh > /dev/null <<'EOF'
 # Adiciona o butler gerenciado pelo app oficial do itch.io ao PATH
@@ -63,6 +80,19 @@ if [ -r "$HOME/.config/itch/broth/butler/.chosen-version" ]; then
     unset _itch_butler_ver _itch_butler_dir
 fi
 EOF
+
+    # Instala o app oficial do itch.io de forma silenciosa (pode exigir sessão gráfica)
+    if [[ ! -d "$HOME/.itch" && ! -d "$HOME/.config/itch/apps/itch" ]]; then
+        local installer
+        installer="$(mktemp "${TMPDIR:-/tmp}/itch-setup.XXXXXX")"
+        curl -fsSL "https://broth.itch.zone/itch-setup/linux-amd64/LATEST/archive/default" -o "$installer"
+        chmod +x "$installer"
+        if ! "$installer" --silent; then
+            rm -f "$installer"
+            return 2
+        fi
+        rm -f "$installer"
+    fi
 }
 
 _step_06_davincibox() {
@@ -84,8 +114,26 @@ step_06_run() {
     run_task "Instalando Rust (rustup)" _step_06_rust
     run_task "Instalando Starship Prompt (preset Pure + λ)" _step_06_starship
     run_task "Instalando Zed Editor" _step_06_zed
+    run_task "Instalando Antigravity CLI (agy)" _step_06_agy
     run_task "Instalando jless (via cargo)" _step_06_jless
-    run_task "Instalando app itch.io e configurando PATH do Butler" _step_06_itch_and_butler
+
+    local ld_rc
+    run_task_soft "Verificando lazydocker (fallback GitHub caso COPR falte)" _step_06_lazydocker_fallback
+    ld_rc=$?
+    if [[ "$ld_rc" -eq 2 ]]; then
+        warn_task "lazydocker" "Não foi possível obter a release Linux_x86_64 em jesseduffield/lazydocker."
+    elif [[ "$ld_rc" -ne 0 ]]; then
+        return "$ld_rc"
+    fi
+
+    local itch_rc
+    run_task_soft "Instalando app itch.io e configurando PATH do Butler" _step_06_itch_and_butler
+    itch_rc=$?
+    if [[ "$itch_rc" -eq 2 ]]; then
+        warn_task "itch.io" "itch-setup falhou (pode precisar de sessão gráfica); PATH do Butler foi configurado e você pode baixar/instalar o itch depois."
+    elif [[ "$itch_rc" -ne 0 ]]; then
+        return "$itch_rc"
+    fi
 
     add_post_note "Starship: lembre de manter o hook de transient prompt no ~/.zshrc (DotFiles)."
     add_post_note "itch.io / Butler: após abrir o app itch pela primeira vez (para baixar o butler), ele entra automaticamente no PATH no próximo login."

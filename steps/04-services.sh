@@ -122,18 +122,8 @@ _step_04_firewall() {
     sudo firewall-cmd --reload
 }
 
-_step_04_git_and_xcompose() {
+_step_04_git() {
     git config --global init.defaultBranch main
-
-    # Garante cedilha (ç/Ç) em sistemas com locale en_US.UTF-8 + teclado US Intl
-    if [[ ! -f "$HOME/.XCompose" ]]; then
-        cat > "$HOME/.XCompose" <<'EOF'
-include "%L"
-
-<dead_acute> <c> : "ç" ccedilla
-<dead_acute> <C> : "Ç" Ccedilla
-EOF
-    fi
 }
 
 _step_04_default_shell() {
@@ -161,7 +151,7 @@ step_04_run() {
     run_task "Configurando Bluetooth para iniciar desligado (AutoEnable=false)" _step_04_bluetooth_off_boot
     run_task "Configurando SSH (cliente, hardening e sshd)" _step_04_ssh
     run_task "Habilitando firewalld (SSH, Mosh e KDE Connect)" _step_04_firewall
-    run_task "Configurando Git padrão e ~/.XCompose (acentos/cedilha)" _step_04_git_and_xcompose
+    run_task "Configurando branch padrão do Git (main)" _step_04_git
     run_task "Definindo Zsh como shell padrão do usuário" _step_04_default_shell
 
     if [[ ! -s "$HOME/.ssh/authorized_keys" ]]; then

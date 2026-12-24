@@ -229,10 +229,16 @@ for num in "${SELECTED_STEPS[@]}"; do
     save_state "$num"
     step_start "$num" "$title"
 
-    if "step_${num}_run"; then
+    # Executa a etapa fora de contexto condicional (if/||) para que o `set -e`
+    # dos subshells de cada tarefa funcione (o bash o ignora dentro de `if`).
+    set +e
+    "step_${num}_run"
+    rc=$?
+    set -e
+
+    if [[ "$rc" -eq 0 ]]; then
         step_done "$num" "$title"
     else
-        rc=$?
         step_fail_banner "$num" "$title" "$PROFILE"
         exit "$rc"
     fi

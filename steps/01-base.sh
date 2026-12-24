@@ -33,6 +33,9 @@ fastestmirror=True
 max_parallel_downloads=10
 skip_unavailable=True
 EOF
+
+    # dnf5-plugins fornece `dnf config-manager` e `dnf copr` (não vêm garantidos no Everything minimal)
+    sudo dnf install -y dnf5-plugins
 }
 
 _step_01_grub() {
@@ -67,7 +70,7 @@ _step_01_system_upgrade() {
 
 step_01_run() {
     run_task "Configurando diretórios do usuário (Projects, OBS, Wallpapers, Godot)" _step_01_user_dirs
-    run_task "Aplicando otimizações em /etc/dnf/dnf.conf" _step_01_dnf_conf
+    run_task "Aplicando otimizações do DNF e instalando dnf5-plugins" _step_01_dnf_conf
     run_task "Configurando GRUB (resolução gfxterm) e regenerando grub.cfg" _step_01_grub
     run_task "Atualizando repositórios e pacotes do sistema" _step_01_system_upgrade
 }

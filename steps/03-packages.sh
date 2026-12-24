@@ -8,13 +8,15 @@ STEP_03_TITLE="Pacotes do Sistema (DNF) e RPMs Externos"
 PACKAGES_BASE=(
     # Conectividade e Rede
     NetworkManager-wifi
-    wget
+    wget2-wget
     curl
     bind-utils
     tailscale
     syncthing
     wol
     mosh
+    openssh-server
+    openssh-clients
     firewalld
     bluez
 
@@ -38,7 +40,7 @@ PACKAGES_BASE=(
     jq
     duf
     gh
-    util-linux-user
+    file
 )
 
 # Dependências e recursos opcionais verificados pelo `dms doctor` (Fedora 45+)
@@ -85,7 +87,7 @@ PACKAGES_DEV=(
 
     # Web (Node.js & pnpm)
     nodejs
-    npm
+    nodejs-npm
     pnpm
 
     # Banco de Dados (PostgreSQL)
@@ -122,6 +124,13 @@ PACKAGES_CLI=(
     cmatrix
     cbonsai
     yazi
+    # Dependências opcionais de preview recomendadas pela documentação do Yazi
+    # (ffmpeg vem da Etapa 02; fd, rg, fzf, zoxide e jq já estão listados)
+    7zip
+    poppler-utils
+    ImageMagick
+    resvg
+    wl-clipboard
     onefetch
     asciinema
     lazydocker
@@ -144,6 +153,11 @@ PACKAGES_DESKTOP=(
     # Jogos e Emulação
     steam
     retroarch
+
+    # Produtividade / Escritório
+    libreoffice-writer
+    libreoffice-calc
+    libreoffice-impress
 
     # Utilitários de Desktop
     papirus-icon-theme
@@ -206,8 +220,9 @@ step_03_run() {
     run_task "Instalando aplicativos de desktop e Discord RPM" _step_03_install_desktop
     run_task "Instalando DBeaver Community (RPM)" _step_03_install_dbeaver
 
-    local golem_rc=0
-    run_task_soft "Instalando GOLEM / antigo GodotHub (RPM)" _step_03_install_golem || golem_rc=$?
+    local golem_rc
+    run_task_soft "Instalando GOLEM / antigo GodotHub (RPM)" _step_03_install_golem
+    golem_rc=$?
     if [[ "$golem_rc" -eq 2 ]]; then
         warn_task "GOLEM" "Não foi possível obter o .rpm em Rykode/Golem (verifique a release manualmente)."
     elif [[ "$golem_rc" -ne 0 ]]; then

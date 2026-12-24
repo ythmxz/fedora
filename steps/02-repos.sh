@@ -72,6 +72,12 @@ _step_02_repo_terra() {
             --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
             terra-release
     fi
+
+    # O Terra também publica discord, steam, yazi, ghostty etc. com versões diferentes.
+    # Prioridade menor (número maior que o padrão 99) faz o DNF preferir Fedora,
+    # RPM Fusion e COPRs quando o pacote existe nos dois; pacotes exclusivos do
+    # Terra continuam instaláveis normalmente.
+    sudo dnf config-manager setopt terra.priority=100
 }
 
 _step_02_repo_artcraft() {
@@ -81,9 +87,13 @@ _step_02_repo_artcraft() {
 }
 
 _step_02_coprs() {
+    # yazi: COPR indicado na documentação oficial do Yazi (também fornece o resvg)
+    # lazygit já está nos repositórios oficiais do Fedora (não precisa de COPR)
     sudo dnf copr enable -y lihaohong/yazi
-    sudo dnf copr enable -y atim/lazygit
-    sudo dnf copr enable -y atim/lazydocker
+
+    # atim/lazydocker às vezes atrasa builds em versões novas do Fedora;
+    # se indisponível, a Etapa 06 instala o binário oficial do GitHub automaticamente.
+    sudo dnf copr enable -y atim/lazydocker || return 2
 }
 
 step_02_run() {
@@ -93,5 +103,12 @@ step_02_run() {
     run_task "Adicionando repositório oficial do Tailscale" _step_02_repo_tailscale
     run_task "Adicionando repositório Terra (Fyra Labs)" _step_02_repo_terra
     run_task "Adicionando repositório RPM do ArtCraft" _step_02_repo_artcraft
-    run_task "Habilitando COPRs (yazi, lazygit, lazydocker)" _step_02_coprs
+    local copr_rc
+    run_task_soft "Habilitando COPRs (yazi, lazydocker)" _step_02_coprs
+    copr_rc=$?
+    if [[ "$copr_rc" -eq 2 ]]; then
+        warn_task "COPR lazydocker" "atim/lazydocker indisponível para este Fedora; fallback via GitHub será usado na Etapa 06."
+    elif [[ "$copr_rc" -ne 0 ]]; then
+        return "$copr_rc"
+    fi
 }

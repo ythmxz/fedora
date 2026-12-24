@@ -7,7 +7,7 @@ STEP_08_TITLE="Ambiente Desktop (Dux), DotFiles e Limpeza"
 
 ENABLE_DOTFILES=0
 DOTFILES_REPO="https://github.com/ythmxz/dot-files.git"
-DOTFILES_DIR="$HOME/Projects/DotFiles"
+DOTFILES_DIR="$HOME/DotFiles"
 
 # ------------------------------------------------------------------------------
 # PLUGINS OPCIONAIS DO DUX (DMS)
@@ -33,6 +33,12 @@ _step_08_install_dux() {
     # Instala o Dux Modular Shell (DMS) com Niri e Ghostty + todas as features
     # (o próprio instalador já configura e habilita o dms.service)
     curl -fsSL https://install.duxlabs.dev | sh -s -- -c niri -t ghostty --all-features -y
+}
+
+_step_08_install_dux_edit() {
+    # dux-edit ainda não faz parte do --all-features; vem do COPR duxlabs/dux-repo
+    sudo dnf copr enable -y duxlabs/dux-repo
+    sudo dnf install -y dux-edit
 }
 
 _step_08_install_dms_plugins() {
@@ -65,36 +71,26 @@ _step_08_sync_dotfiles() {
         fi
     fi
 
-    # Descobre subdiretórios de pacotes Stow (ignora .git e arquivos soltos)
-    local pkgs=()
-    local entry
-    for entry in "$DOTFILES_DIR"/*; do
-        [[ -d "$entry" ]] || continue
-        local base
-        base="$(basename "$entry")"
-        [[ "$base" == .* ]] && continue
-        pkgs+=("$base")
-    done
-
-    if [[ "${#pkgs[@]}" -eq 0 ]]; then
-        return 3
-    fi
-
-    # Antes do stow, move eventuais arquivos reais que conflitem com os links do repo
+    # O repositório usa layout flat (aplicado com `stow .`).
+    # Antes do stow, faz backup de arquivos reais que conflitem com os links do repo,
+    # ignorando os mesmos padrões ignorados por padrão pelo GNU Stow (.git, README.*, LICENSE.*).
     local backup_dir="$HOME/.dotfiles-backup-$(date +%Y%m%d-%H%M%S)"
-    local pkg
-    for pkg in "${pkgs[@]}"; do
-        while IFS= read -r -d '' rel_file; do
-            rel_file="${rel_file#./}"
-            local target="$HOME/$rel_file"
-            if [[ -e "$target" && ! -L "$target" ]]; then
-                mkdir -p "$backup_dir/$(dirname "$rel_file")"
-                mv "$target" "$backup_dir/$rel_file"
-            fi
-        done < <(cd "$DOTFILES_DIR/$pkg" && find . -mindepth 1 \( -type f -o -type l \) -print0)
-    done
+    local rel_file
+    while IFS= read -r -d '' rel_file; do
+        rel_file="${rel_file#./}"
+        case "$rel_file" in
+            .git|.git/*|.gitignore|.gitmodules|README*|LICENSE*|COPYING) continue ;;
+        esac
+        local target="$HOME/$rel_file"
+        if [[ -e "$target" && ! -L "$target" ]]; then
+            mkdir -p "$backup_dir/$(dirname "$rel_file")"
+            mv "$target" "$backup_dir/$rel_file"
+        fi
+    done < <(cd "$DOTFILES_DIR" && find . -mindepth 1 \( -type f -o -type l \) -print0)
 
-    stow -d "$DOTFILES_DIR" -t "$HOME" --restow "${pkgs[@]}"
+    # --no-folding mantém diretórios reais em ~/.config/* para que arquivos gerados
+    # pelo matugen/dms/zed/ghostty não poluam o repositório Git do DotFiles.
+    stow --no-folding -d "$DOTFILES_DIR" -t "$HOME" --restow .
 }
 
 _step_08_fastfetch_fallback() {
@@ -111,10 +107,12 @@ _step_08_cleanup() {
 
 step_08_run() {
     run_task "Instalando Dux (Niri + Ghostty + --all-features)" _step_08_install_dux
+    run_task "Instalando dux-edit (duxlabs/dux-repo)" _step_08_install_dux_edit
 
     if [[ "${#DMS_PLUGINS[@]}" -gt 0 ]]; then
-        local plug_rc=0
-        run_task_soft "Instalando plugins opcionais do DMS (${DMS_PLUGINS[*]})" _step_08_install_dms_plugins || plug_rc=$?
+        local plug_rc
+        run_task_soft "Instalando plugins opcionais do DMS (${DMS_PLUGINS[*]})" _step_08_install_dms_plugins
+        plug_rc=$?
         if [[ "$plug_rc" -eq 2 ]]; then
             warn_task "Plugins DMS" "Comando 'dms' não encontrado; instale os plugins manualmente depois."
         elif [[ "$plug_rc" -eq 3 ]]; then
@@ -127,12 +125,11 @@ step_08_run() {
     fi
 
     if [[ "$ENABLE_DOTFILES" -eq 1 ]]; then
-        local df_rc=0
-        run_task_soft "Sincronizando e aplicando DotFiles com GNU Stow" _step_08_sync_dotfiles || df_rc=$?
+        local df_rc
+        run_task_soft "Sincronizando e aplicando DotFiles com GNU Stow" _step_08_sync_dotfiles
+        df_rc=$?
         if [[ "$df_rc" -eq 2 ]]; then
             warn_task "DotFiles" "Não foi possível clonar/atualizar $DOTFILES_REPO (verifique se já está público) e rode './setup.sh --only 8'."
-        elif [[ "$df_rc" -eq 3 ]]; then
-            warn_task "DotFiles" "Repositório clonado em $DOTFILES_DIR, mas sem pastas de pacotes Stow ainda."
         elif [[ "$df_rc" -ne 0 ]]; then
             return "$df_rc"
         fi

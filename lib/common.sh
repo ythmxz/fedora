@@ -84,18 +84,12 @@ github_latest_asset_url() {
 
     local url=""
     if command -v jq &>/dev/null; then
-        if [[ -n "$exclude_regex" ]]; then
-            url="$(printf '%s' "$json" | jq -r \
-                --arg inc "$include_regex" \
-                --arg exc "$exclude_regex" \
-                '.assets[]? | select((.name | test($inc)) and (.name | test($exc) | not)) | .browser_download_url' \
-                | head -n 1)"
-        else
-            url="$(printf '%s' "$json" | jq -r \
-                --arg inc "$include_regex" \
-                '.assets[]? | select(.name | test($inc)) | .browser_download_url' \
-                | head -n 1)"
-        fi
+        # first(...) evita `| head`, que pode gerar SIGPIPE e falhar com pipefail
+        url="$(printf '%s' "$json" | jq -r \
+            --arg inc "$include_regex" \
+            --arg exc "$exclude_regex" \
+            'first(.assets[]? | select((.name | test($inc)) and ($exc == "" or (.name | test($exc) | not))) | .browser_download_url) // empty' \
+            || true)"
     else
         url="$(printf '%s' "$json" \
             | grep -Eo '"browser_download_url": *"[^"]+"' \

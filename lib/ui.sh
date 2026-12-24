@@ -119,36 +119,44 @@ step_fail_banner() {
 }
 
 # Executa uma subtarefa com feedback visual limpo e log isolado para diagnóstico.
+# A tarefa roda em um subshell com `set -e`, então QUALQUER comando que falhar
+# dentro da função interrompe a tarefa (e não só o último comando).
 # Uso: run_task "Descrição" comando [args...]
-#      run_task_soft "Descrição" comando [args...]  (exit >= 2 não imprime erro; caller exibe warn_task)
+#        -> em caso de falha, exibe o banner de erro e encerra o setup (retomável com --resume)
+#      run_task_soft "Descrição" comando [args...]
+#        -> nunca encerra o setup; retorna o código para o caller decidir (exit >= 2 = aviso)
+# IMPORTANTE: chame run_task_soft como comando isolado e leia $? na linha seguinte
+# (não use `run_task_soft ... || rc=$?`, pois o bash ignora `set -e` nesse contexto).
 _run_task_impl() {
     local soft_mode="$1"
     local label="$2"
     shift 2
+
+    local errexit_was=0
+    [[ "$-" == *e* ]] && errexit_was=1
 
     local tmp_log
     tmp_log="$(mktemp "${TMPDIR:-/tmp}/fedora-setup-task.XXXXXX")"
 
     ui_log "TASK INÍCIO: $label"
 
+    local rc
+    set +e
     if [[ "$VERBOSE" -eq 1 ]]; then
         printf '  %s➜%s %s\n' "$C_CYAN" "$C_RESET" "$label"
         STEP_LINES=$((STEP_LINES + 1))
 
-        set +e
-        "$@" 2>&1 | tee "$tmp_log"
-        local rc=${PIPESTATUS[0]}
-        set -e
+        ( set -e; "$@" ) 2>&1 | tee "$tmp_log"
+        rc=${PIPESTATUS[0]}
     else
         if [[ "$IS_TTY" -eq 1 ]]; then
             printf '  %s➜%s %s' "$C_CYAN" "$C_RESET" "$label"
         fi
 
-        set +e
-        "$@" >"$tmp_log" 2>&1
-        local rc=$?
-        set -e
+        ( set -e; "$@" ) >"$tmp_log" 2>&1
+        rc=$?
     fi
+    (( errexit_was )) && set -e
 
     cat "$tmp_log" >> "$LOG_FILE"
 
@@ -187,6 +195,12 @@ _run_task_impl() {
             fi
         fi
         rm -f "$tmp_log"
+
+        # Falha "dura": interrompe o setup imediatamente na etapa atual
+        if [[ "$soft_mode" -eq 0 ]]; then
+            step_fail_banner "$CURRENT_STEP_NUM" "$CURRENT_STEP_TITLE" "$PROFILE"
+            exit "$rc"
+        fi
         return "$rc"
     fi
 }
